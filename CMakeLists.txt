@@ -58,6 +58,7 @@ if(NOT BUILD_TESTING_ONLY)
         src/theme.c
         src/tactical_hud.c
         src/hud_annunciators.c
+        src/recorder.c
     )
 
     target_include_directories(hawkeye PRIVATE
@@ -76,6 +77,15 @@ if(NOT BUILD_TESTING_ONLY)
             "-framework Cocoa"
             "-framework OpenGL"
         )
+        # Recorder plugin, loaded by Hawkeye at run time when it is present
+        enable_language(OBJC)
+        add_library(hawkeye_recorder MODULE plugins/recorder_mac/recorder.m)
+        target_compile_options(hawkeye_recorder PRIVATE -fobjc-arc)
+        target_link_libraries(hawkeye_recorder PRIVATE
+            "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo"
+            "-framework Accelerate" "-framework Foundation")
+        set_target_properties(hawkeye_recorder PROPERTIES
+            LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/plugins SUFFIX ".dylib")
     elseif(WIN32)
         target_link_libraries(hawkeye PRIVATE ws2_32)
     elseif(UNIX)
