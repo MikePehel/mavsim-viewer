@@ -23,6 +23,7 @@
 #include "ortho_panel.h"
 #include "theme.h"
 #include "asset_path.h"
+#include "recorder.h"
 #include "replay_conflict.h"
 #include "replay_trail.h"
 #include "replay_markers.h"
@@ -881,6 +882,15 @@ int main(int argc, char *argv[]) {
         }
 
         // Cycle HUD mode: Console → Tactical → Off
+        // Shift+R: start or stop a video recording through the recorder plugin
+        if (IsKeyPressed(KEY_R) && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))) {
+            char rec_path[512];
+            bool was_recording = recorder_active();
+            if (!recorder_toggle(rec_path, sizeof(rec_path)))
+                hud_toast(&hud, recorder_available() ? "Recording failed" : "Recorder plugin not installed", 3.0f);
+            else if (was_recording)
+                hud_toast(&hud, TextFormat("Saved %s", GetFileName(rec_path)), 3.0f);
+        }
         if (IsKeyPressed(KEY_H) && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))) {
             // Shift+H: attitude overlay in the tactical HUD
             hud.show_attitude = !hud.show_attitude;
@@ -1125,7 +1135,7 @@ int main(int argc, char *argv[]) {
                 for (int i = 0; i < nrf; i++)
                     sources[i].playback.speed = spd;
             }
-            if (IsKeyPressed(KEY_R)) {
+            if (IsKeyPressed(KEY_R) && !shift) {
                 for (int i = 0; i < nrf; i++) {
                     data_source_seek(&sources[i], 0.0f);
                     sources[i].connected = true;
@@ -1586,6 +1596,10 @@ int main(int argc, char *argv[]) {
                                   scene.theme, GetScreenWidth(), GetScreenHeight());
             }
 
+            recorder_frame();
+            // drawn after the frame is handed over, so the dot is not in the video
+            if (recorder_active()) DrawCircle(GetScreenWidth() - 24, 24, 8, scene.theme->hud_warn);
+
         EndDrawing();
     }
 
@@ -1599,6 +1613,7 @@ int main(int argc, char *argv[]) {
     scene_cleanup(&scene);
     for (int i = 0; i < vehicle_count; i++)
         precomp_trail_cleanup(&precomp[i]);
+    recorder_stop();
     CloseWindow();
 
     return 0;
