@@ -26,7 +26,14 @@ int hk_rec_start(int w, int h, int offline, char *path_out, int path_cap) {
         NSError *err = nil;
         s_writer = [AVAssetWriter assetWriterWithURL:[NSURL fileURLWithPath:path] fileType:AVFileTypeMPEG4 error:&err];
         if (!s_writer) { NSLog(@"hawkeye recorder: %@", err); return 1; }
-        NSDictionary *settings = @{
+        // H.264 up to 4096 by 2304, HEVC past that
+        bool hevc = s_w > 4096 || s_h > 2304;
+        NSDictionary *settings = hevc ? @{
+            AVVideoCodecKey: AVVideoCodecTypeHEVC,
+            AVVideoWidthKey: @(s_w),
+            AVVideoHeightKey: @(s_h),
+            AVVideoCompressionPropertiesKey: @{ AVVideoAverageBitRateKey: @((long)s_w * s_h * 2) },
+        } : @{
             AVVideoCodecKey: AVVideoCodecTypeH264,
             AVVideoWidthKey: @(s_w),
             AVVideoHeightKey: @(s_h),

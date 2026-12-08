@@ -857,15 +857,39 @@ int main(int argc, char *argv[]) {
         for (int i = 0; i < vehicle_count && render_done; i++)
             if (sources[i].playback.position_s < sources[i].playback.duration_s - 0.001f) render_done = false;
         bool rec_key = IsKeyPressed(KEY_R) && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT));
-        if (rec_key || render_done) {
-            bool want_offline = is_replay && (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL));
+        // experiment: HAWKEYE_RENDER_SIZE=7680x4320 renders offline at that pixel size. The window grows
+        // past the screen for the render and comes back after, the render starts a few frames later
+        static int render_arm = 0, render_restore_w = 0, render_restore_h = 0;
+        static Vector2 render_restore_pos;
+        bool render_armed = render_arm > 0 && --render_arm == 0;
+        if (rec_key || render_done || render_armed) {
+            bool want_offline = render_armed || (is_replay && (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL)));
             bool was_recording = recorder_active();
+            const char *size_env = getenv("HAWKEYE_RENDER_SIZE");
+            int size_w = 0, size_h = 0;
             char rec_path[512];
-            if (!recorder_toggle(want_offline, rec_path, sizeof(rec_path))) {
+            if (!was_recording && want_offline && !render_armed && recorder_available()
+                && size_env && sscanf(size_env, "%dx%d", &size_w, &size_h) == 2) {
+                float px_per_pt = (float)GetRenderWidth() / (float)GetScreenWidth();
+                render_restore_w = GetScreenWidth(); render_restore_h = GetScreenHeight();
+                render_restore_pos = GetWindowPosition();
+                SetWindowState(FLAG_WINDOW_UNDECORATED);
+                SetWindowSize((int)(size_w / px_per_pt), (int)(size_h / px_per_pt));
+                // off the side of the screen, so the render is not shown and does not cover the desktop
+                SetWindowPosition(GetMonitorWidth(GetCurrentMonitor()) + 64, 0);
+                for (int i = 0; i < vehicle_count; i++) sources[i].playback.paused = true;
+                render_arm = 8;
+            } else if (!recorder_toggle(want_offline, rec_path, sizeof(rec_path))) {
                 hud_toast(&hud, recorder_available() ? "Recording failed" : "Recorder plugin not installed", 3.0f);
             } else if (was_recording) {
                 scene_set_frame_step(0.0f);
                 SetTargetFPS(60);
+                if (render_restore_w > 0) {
+                    ClearWindowState(FLAG_WINDOW_UNDECORATED);
+                    SetWindowSize(render_restore_w, render_restore_h);
+                    SetWindowPosition((int)render_restore_pos.x, (int)render_restore_pos.y);
+                    render_restore_w = 0;
+                }
                 hud_toast(&hud, TextFormat("Saved %s", GetFileName(rec_path)), 3.0f);
             } else if (recorder_offline()) {
                 scene_set_frame_step(1.0f / RECORDER_OFFLINE_FPS);
