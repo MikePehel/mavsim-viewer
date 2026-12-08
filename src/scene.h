@@ -111,4 +111,10 @@ void scene_cleanup(scene_t *s);
 // pixels one meter covers on screen at one meter from the perspective camera
 float scene_px_per_m(const scene_t *s);
 
+// seconds this frame advances. A fixed step while a replay is rendered offline, the real frame time otherwise
+float scene_frame_dt(void);
+
+// a step above zero fixes the frame time, zero returns to real time
+void scene_set_frame_step(float step_s);
+
 #endif

@@ -7,6 +7,10 @@
 #include <stdio.h>
 #include <math.h>
 
+static float s_frame_step = 0.0f;
+float scene_frame_dt(void) { return s_frame_step > 0.0f ? s_frame_step : GetFrameTime(); }
+void scene_set_frame_step(float step_s) { s_frame_step = step_s; }
+
 #define GROUND_SIZE 5000.0f   // half-size in meters (10km total)
 
 // Grid shared settings
@@ -380,7 +384,7 @@ static void update_chase_camera(scene_t *s, Vector3 pos, Quaternion rot) {
     Vector3 anchor = pos;
     if (s->chase_lock_heading) {
         // flight time, so the view is the same at every playback speed and holds on a pause
-        float dt = fminf(GetFrameTime() * s->chase_time_scale, 0.4f);
+        float dt = fminf(scene_frame_dt() * s->chase_time_scale, 0.4f);
         Vector3 from = s->chase_prev_pos;
         Vector3 d = Vector3Subtract(pos, from);
         Vector3 fwd = Vector3RotateByQuaternion((Vector3){0, 0, -1}, rot);
@@ -572,7 +576,7 @@ void scene_update_camera(scene_t *s, Vector3 vehicle_pos, Quaternion vehicle_rot
             update_fpv_camera(s, vehicle_pos, vehicle_rot);
             break;
         case CAM_MODE_FREE: {
-            float dt = GetFrameTime();
+            float dt = scene_frame_dt();
             float speed = 20.0f * dt;
 
             // WASDQE breaks tracking

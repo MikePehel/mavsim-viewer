@@ -488,7 +488,7 @@ int main(int argc, char *argv[]) {
 
         // Poll all data sources and update vehicles
         for (int i = 0; i < vehicle_count; i++) {
-            data_source_poll(&sources[i], GetFrameTime());
+            data_source_poll(&sources[i], scene_frame_dt());
 
             // Feed STATUSTEXT messages into HUD ticker
             if (sources[i].playback.statustext)
@@ -672,7 +672,7 @@ int main(int argc, char *argv[]) {
 
         // Update HUD sim time from selected vehicle
         hud_update(&hud, sources[selected].state.time_usec,
-                   sources[selected].connected, GetFrameTime());
+                   sources[selected].connected, scene_frame_dt());
 
         // Handle file drops (.mvt theme files)
         if (IsFileDropped()) {
@@ -851,14 +851,27 @@ int main(int argc, char *argv[]) {
         }
 
         // Cycle HUD mode: Console → Tactical → Off
-        // Shift+R: start or stop a video recording through the recorder plugin
-        if (IsKeyPressed(KEY_R) && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))) {
-            char rec_path[512];
+        // Shift+R records the window in real time. Ctrl+Shift+R renders a replay offline from here to
+        // its end, a sixtieth of a second per frame, as fast as the machine draws and encodes
+        bool render_done = recorder_offline();
+        for (int i = 0; i < vehicle_count && render_done; i++)
+            if (sources[i].playback.position_s < sources[i].playback.duration_s - 0.001f) render_done = false;
+        bool rec_key = IsKeyPressed(KEY_R) && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT));
+        if (rec_key || render_done) {
+            bool want_offline = is_replay && (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL));
             bool was_recording = recorder_active();
-            if (!recorder_toggle(rec_path, sizeof(rec_path)))
+            char rec_path[512];
+            if (!recorder_toggle(want_offline, rec_path, sizeof(rec_path))) {
                 hud_toast(&hud, recorder_available() ? "Recording failed" : "Recorder plugin not installed", 3.0f);
-            else if (was_recording)
+            } else if (was_recording) {
+                scene_set_frame_step(0.0f);
+                SetTargetFPS(60);
                 hud_toast(&hud, TextFormat("Saved %s", GetFileName(rec_path)), 3.0f);
+            } else if (recorder_offline()) {
+                scene_set_frame_step(1.0f / RECORDER_OFFLINE_FPS);
+                SetTargetFPS(0);
+                for (int i = 0; i < vehicle_count; i++) sources[i].playback.paused = false;
+            }
         }
         if (IsKeyPressed(KEY_H)) {
             hud.mode = (hud.mode + 1) % HUD_MODE_COUNT;
@@ -1050,7 +1063,7 @@ int main(int argc, char *argv[]) {
             interp_toast_in = interp ? 0.5f : 0.0f;
             if (!interp) hud_toast(&hud, "Interpolation Off", 2.0f);
         }
-        if (interp_toast_in > 0.0f && (interp_toast_in -= GetFrameTime()) <= 0.0f)
+        if (interp_toast_in > 0.0f && (interp_toast_in -= scene_frame_dt()) <= 0.0f)
             hud_toast(&hud, TextFormat("Predictive Interpolation %dms delay",
                                        (int)(sources[selected].playback.interp_delay_s * 1000.0f + 0.5f)), 2.0f);
 
@@ -1291,7 +1304,7 @@ int main(int argc, char *argv[]) {
                                             GetScreenWidth() * (tac ? TACTICAL_TAG_GAP : GROUP_FIT_W),
                                             GetScreenHeight() * GROUP_FIT_H, tac ? TACTICAL_AIM_UP : 0.0f);
             }
-            float dt = GetFrameTime();
+            float dt = scene_frame_dt();
             // widens fast, tightens slowly
             frame_off = Vector3Lerp(frame_off, want_off, 1.0f - expf(-4.0f * dt));
             frame_r += (want_r - frame_r) * (1.0f - expf(-(want_r > frame_r ? 4.0f : 1.0f) * dt));

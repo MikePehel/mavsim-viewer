@@ -13,14 +13,15 @@
 
 // the plugin's interface: start returns 0 and the output path, frame takes RGBA rows bottom first, as
 // OpenGL returns them, and seconds since start
-typedef int  (*rec_start_fn)(int w, int h, char *path_out, int path_cap);
+typedef int  (*rec_start_fn)(int w, int h, int offline, char *path_out, int path_cap);
 typedef void (*rec_frame_fn)(const unsigned char *rgba, int w, int h, double t);
 typedef void (*rec_stop_fn)(void);
 
 static rec_start_fn s_start;
 static rec_frame_fn s_frame;
 static rec_stop_fn s_stop;
-static bool s_tried, s_active;
+static bool s_tried, s_active, s_offline;
+static long s_frames;
 static int s_w, s_h;
 static double s_t0;
 // two pixel buffers, so a frame is copied off the graphics card in the background and collected a frame later
@@ -46,15 +47,28 @@ bool recorder_available(void) {
 }
 
 bool recorder_active(void) { return s_active; }
+bool recorder_offline(void) { return s_active && s_offline; }
+
+// hands over the frame whose copy was started last
+static void recorder_collect(int ready) {
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, s_pbo[ready]);
+    const unsigned char *px = glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
+    if (px) {
+        s_frame(px, s_w, s_h, s_pbo_time[ready]);
+        glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+}
 
 void recorder_stop(void) {
     if (!s_active) return;
     s_active = false;
+    if (s_pbo_full) recorder_collect(1 - s_pbo_next);   // the last frame is still waiting
     s_stop();
     glDeleteBuffers(2, s_pbo);
 }
 
-bool recorder_toggle(char *path_out, size_t path_cap) {
+bool recorder_toggle(bool offline, char *path_out, size_t path_cap) {
     static char last[ASSET_MAX_PATH];
     if (s_active) {
         recorder_stop();
@@ -63,7 +77,8 @@ bool recorder_toggle(char *path_out, size_t path_cap) {
     }
     if (!recorder_available()) return false;
     s_w = GetRenderWidth(); s_h = GetRenderHeight();
-    if (s_start(s_w, s_h, last, (int)sizeof(last)) != 0) return false;
+    if (s_start(s_w, s_h, offline, last, (int)sizeof(last)) != 0) return false;
+    s_offline = offline; s_frames = 0;
     glGenBuffers(2, s_pbo);
     for (int i = 0; i < 2; i++) {
         glBindBuffer(GL_PIXEL_PACK_BUFFER, s_pbo[i]);
@@ -85,17 +100,10 @@ void recorder_frame(void) {
     // start copying this frame, then hand over the one started last frame
     glBindBuffer(GL_PIXEL_PACK_BUFFER, s_pbo[s_pbo_next]);
     glReadPixels(0, 0, s_w, s_h, GL_RGBA, GL_UNSIGNED_BYTE, 0);
-    s_pbo_time[s_pbo_next] = GetTime() - s_t0;
-    int ready = 1 - s_pbo_next;
-    if (s_pbo_full) {
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, s_pbo[ready]);
-        const unsigned char *px = glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
-        if (px) {
-            s_frame(px, s_w, s_h, s_pbo_time[ready]);
-            glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
-        }
-    }
+    s_pbo_time[s_pbo_next] = s_offline ? (double)s_frames++ / RECORDER_OFFLINE_FPS : GetTime() - s_t0;
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    int ready = 1 - s_pbo_next;
+    if (s_pbo_full) recorder_collect(ready);
     s_pbo_next = ready;
     s_pbo_full = true;
 }
@@ -104,7 +112,11 @@ void recorder_frame(void) {
 
 bool recorder_available(void) { return false; }
 bool recorder_active(void) { return false; }
-bool recorder_toggle(char *path_out, size_t path_cap) { (void)path_out; (void)path_cap; return false; }
+bool recorder_offline(void) { return false; }
+bool recorder_toggle(bool offline, char *path_out, size_t path_cap) {
+    (void)offline; (void)path_out; (void)path_cap;
+    return false;
+}
 void recorder_frame(void) {}
 void recorder_stop(void) {}
 
