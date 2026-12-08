@@ -539,10 +539,25 @@ static Vector2 drag_delta(void) {
 static void update_ortho_camera(scene_t *s, Vector3 pos) {
     float span = s->ortho_span;
     s->camera.projection = CAMERA_ORTHOGRAPHIC;
-    s->camera.fovy = span;
 
     // Apply pan offset
     Vector3 p = { pos.x + s->ortho_pan.x, pos.y + s->ortho_pan.y, pos.z + s->ortho_pan.z };
+
+    // trial only: a file named ortho in HAWKEYE_CUE_DIR holds span,x,y,z and sets the view's own span and pan
+    const char *cue = getenv("HAWKEYE_CUE_DIR");
+    if (cue) {
+        FILE *of = fopen(TextFormat("%s/ortho", cue), "r");
+        float fs, fx, fy, fz;
+        if (of) {
+            if (fscanf(of, "%f,%f,%f,%f", &fs, &fx, &fy, &fz) == 4) {
+                s->ortho_span = span = fs;
+                s->ortho_pan = (Vector3){ fx - pos.x, fy - pos.y, fz - pos.z };
+                p = (Vector3){ fx, fy, fz };
+            }
+            fclose(of);
+        }
+    }
+    s->camera.fovy = span;
 
     switch (s->ortho_mode) {
         case ORTHO_TOP:
@@ -580,6 +595,8 @@ static void update_ortho_camera(scene_t *s, Vector3 pos) {
     }
 }
 
+int scene_cam_released = 0;   // trial only: set to let go of the HAWKEYE_CAM pose
+
 void scene_update_camera(scene_t *s, Vector3 vehicle_pos, Quaternion vehicle_rot) {
     if (s->ortho_mode != ORTHO_NONE) {
         if (!s->in_ortho) { s->persp_camera = s->camera; s->in_ortho = true; }
@@ -590,6 +607,16 @@ void scene_update_camera(scene_t *s, Vector3 vehicle_pos, Quaternion vehicle_rot
     if (s->in_ortho) { s->camera = s->persp_camera; s->in_ortho = false; }
 
     s->camera.projection = CAMERA_PERSPECTIVE;
+    // trial only: HAWKEYE_CAM=px,py,pz,tx,ty,tz holds the perspective camera on a fixed pose
+    const char *held = getenv("HAWKEYE_CAM");
+    if (held && !scene_cam_released) {
+        Vector3 cp, ct;
+        if (sscanf(held, "%f,%f,%f,%f,%f,%f", &cp.x, &cp.y, &cp.z, &ct.x, &ct.y, &ct.z) == 6) {
+            s->camera.position = cp; s->camera.target = ct; s->camera.up = (Vector3){0, 1, 0};
+            if (getenv("HAWKEYE_CAM_FOV")) s->camera.fovy = (float)atof(getenv("HAWKEYE_CAM_FOV"));
+            return;
+        }
+    }
     switch (s->cam_mode) {
         case CAM_MODE_FOLLOW:
         case CAM_MODE_CHASE: {

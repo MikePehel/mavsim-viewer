@@ -882,6 +882,26 @@ int main(int argc, char *argv[]) {
         }
 
         // Cycle HUD mode: Console → Tactical → Off
+        // trial only: files dropped in HAWKEYE_CUE_DIR set view states, so a scripted take needs no key presses
+        {
+            const char *cue = getenv("HAWKEYE_CUE_DIR");
+            static int cue_rec = 0;   // 0 idle, 1 recording, 2 stopped
+            if (cue) {
+                char cue_path[512];
+                show_edge_indicators = false;
+                if (FileExists(TextFormat("%s/hud_off", cue))) { hud.mode = HUD_OFF; show_hud = false; }
+                if (FileExists(TextFormat("%s/front", cue))) scene.ortho_mode = ORTHO_FRONT;
+                else if (FileExists(TextFormat("%s/top", cue))) scene.ortho_mode = ORTHO_TOP;
+                if (FileExists(TextFormat("%s/chase", cue))) {
+                    extern int scene_cam_released;
+                    scene_cam_released = 1; scene.cam_mode = CAM_MODE_CHASE; scene.ortho_mode = ORTHO_NONE;
+                    FILE *sf = fopen(TextFormat("%s/sel", cue), "r"); int sn = 0;
+                    if (sf) { if (fscanf(sf, "%d", &sn) == 1 && sn >= 1 && sn <= vehicle_count) selected = sn - 1; fclose(sf); }
+                }
+                if (cue_rec == 0 && FileExists(TextFormat("%s/rec", cue)) && recorder_toggle(cue_path, sizeof(cue_path))) cue_rec = 1;
+                if (cue_rec == 1 && FileExists(TextFormat("%s/stop", cue))) { recorder_toggle(cue_path, sizeof(cue_path)); cue_rec = 2; }
+            }
+        }
         // Shift+R: start or stop a video recording through the recorder plugin
         if (IsKeyPressed(KEY_R) && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))) {
             char rec_path[512];
