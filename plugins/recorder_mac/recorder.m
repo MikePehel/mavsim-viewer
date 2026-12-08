@@ -9,6 +9,7 @@ static AVAssetWriterInput *s_input;
 static AVAssetWriterInputPixelBufferAdaptor *s_adaptor;
 static int s_w, s_h;
 static CMTime s_last;
+static double s_first;   // time of the first frame, so the video starts on a picture
 
 // starts a recording in ~/Movies/Hawkeye. Returns 0 and the file's path on success
 int hk_rec_start(int w, int h, char *path_out, int path_cap) {
@@ -47,6 +48,7 @@ int hk_rec_start(int w, int h, char *path_out, int path_cap) {
         if (![s_writer startWriting]) { NSLog(@"hawkeye recorder: %@", s_writer.error); s_writer = nil; return 1; }
         [s_writer startSessionAtSourceTime:kCMTimeZero];
         s_last = kCMTimeInvalid;
+        s_first = -1;
         snprintf(path_out, path_cap, "%s", path.fileSystemRepresentation);
         return 0;
     }
@@ -56,7 +58,8 @@ int hk_rec_start(int w, int h, char *path_out, int path_cap) {
 void hk_rec_frame(const unsigned char *rgba, int w, int h, double t) {
     @autoreleasepool {
         if (!s_writer || w < s_w || h < s_h || !s_input.readyForMoreMediaData) return;
-        CMTime pts = CMTimeMakeWithSeconds(t, 600);
+        if (s_first < 0) s_first = t;
+        CMTime pts = CMTimeMakeWithSeconds(t - s_first, 600);
         if (CMTIME_IS_VALID(s_last) && CMTimeCompare(pts, s_last) <= 0) return;   // times have to rise
         CVPixelBufferRef buf = NULL;
         if (CVPixelBufferPoolCreatePixelBuffer(NULL, s_adaptor.pixelBufferPool, &buf) != kCVReturnSuccess) return;
