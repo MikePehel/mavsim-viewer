@@ -29,12 +29,13 @@
 #include "ui_marker_input.h"
 #include "tactical_hud.h"
 
-#define MAX_VEHICLES 16
+#define MAX_VEHICLES ANNUNC_MAX_VEHICLES   // vehicles in one session, live or replay
 #define EARTH_RADIUS 6371000.0
 
 #include "correlation.h"
 
-#define CHORD_TIMEOUT_S 0.3
+#define CHORD_TIMEOUT_S 0.5       // longest gap between the digits of a drone number
+#define CROWD_COUNT 16             // above this the HUD and the models switch to their crowd form
 // share of the window a framed group fills in the console HUD, by eye, the bar takes the bottom
 #define GROUP_FIT_W 0.90f
 #define GROUP_FIT_H 0.70f
@@ -272,6 +273,10 @@ int main(int argc, char *argv[]) {
             vehicles[i].color = scene.theme->drone_palette[group_palette_slot(group_of, i, THEME_DRONE_PALETTE_SIZE)];
         }
     }
+    // a faded ghost is lost in a crowd, so ghosts stay solid and every model takes its color
+    const bool crowd = vehicle_count > CROWD_COUNT;
+    const float ghost_fade = crowd ? 1.0f : 0.35f;
+    for (int i = 0; i < vehicle_count; i++) vehicles[i].tint_by_id = crowd;
 
     // For multi-vehicle MAVLink or explicit origin: pre-set the NED origin
     if (!is_replay && (vehicle_count > 1 || origin_specified)) {
@@ -310,7 +315,8 @@ int main(int argc, char *argv[]) {
     bool conflict_far = false;
     bool ghost_mode_grid = false;
 
-    if (is_replay && num_replay_files > 1 && !ghost_mode) {
+    // an explicit -origin places every file, so there is nothing to ask
+    if (is_replay && num_replay_files > 1 && !ghost_mode && !origin_specified) {
         conflict_result_t cr = replay_detect_conflict(sources, num_replay_files);
         conflict_detected = cr.conflict_detected;
         conflict_far = cr.conflict_far;
@@ -383,8 +389,13 @@ int main(int argc, char *argv[]) {
             }
         } else {
             // Normal replay: shared origin so drones render at real relative positions
+            if (origin_specified) {
+                ref_lat_rad = origin_lat * (M_PI / 180.0);
+                ref_lon_rad = origin_lon * (M_PI / 180.0);
+                min_alt = origin_alt;
+            }
             for (int i = 0; i < num_replay_files; i++) {
-                if (sources[i].home.valid) {
+                if (origin_specified || sources[i].home.valid) {
                     vehicles[i].lat0 = ref_lat_rad;
                     vehicles[i].lon0 = ref_lon_rad;
                     vehicles[i].alt0 = min_alt;
@@ -419,7 +430,7 @@ int main(int argc, char *argv[]) {
     if (ghost_mode && num_replay_files > 1) {
         vehicle_set_ghost_alpha(&vehicles[0], 1.0f);
         for (int i = 1; i < num_replay_files; i++)
-            vehicle_set_ghost_alpha(&vehicles[i], 0.35f);
+            vehicle_set_ghost_alpha(&vehicles[i], ghost_fade);
     }
 
     hud_t hud;
@@ -449,7 +460,7 @@ int main(int argc, char *argv[]) {
     tactical_fit_state_t tac_fit = {0};
 
     // Key chord state for two-digit drone selection (10-16)
-    int chord_first = -1;       // first digit pressed (-1 = no chord in progress)
+    int chord_val = 0;          // digits typed so far, 0 for none
     double chord_time = 0.0;    // when first digit was pressed
     bool chord_shift = false;   // whether shift was held on first digit
     int trail_mode = (num_replay_files > 1) ? 3 : 1;  // multi-drone defaults to ID trails
@@ -472,8 +483,8 @@ int main(int argc, char *argv[]) {
     float interp_toast_in = 0.0f;
 
     // Per-drone markers, system markers, and pre-computed trails
-    user_markers_t markers[MAX_VEHICLES] = {0};
-    sys_markers_t sys_markers[MAX_VEHICLES] = {0};
+    static user_markers_t markers[MAX_VEHICLES];
+    static sys_markers_t sys_markers[MAX_VEHICLES];
     precomp_trail_t precomp[MAX_VEHICLES] = {0};
     for (int i = 0; i < vehicle_count; i++) {
         markers[i].current = -1;
@@ -816,7 +827,7 @@ int main(int argc, char *argv[]) {
                 }
                 vehicle_set_ghost_alpha(&vehicles[0], 1.0f);
                 for (int i = 1; i < num_replay_files; i++)
-                    vehicle_set_ghost_alpha(&vehicles[i], 0.35f);
+                    vehicle_set_ghost_alpha(&vehicles[i], ghost_fade);
             } else if (ch == 3) {
                 if (conflict_far) {
                     // Narrow grid — each drone keeps own origin, narrow spacing
@@ -968,7 +979,7 @@ int main(int argc, char *argv[]) {
                 }
                 hud.pinned_count = 0;
                 memset(hud.pinned, -1, sizeof(hud.pinned));
-                chord_first = -1;
+                chord_val = 0;
             }
             if (IsKeyPressed(KEY_LEFT_BRACKET) && !is_replay) {
                 for (int j = 1; j <= vehicle_count; j++) {
@@ -977,7 +988,7 @@ int main(int argc, char *argv[]) {
                 }
                 hud.pinned_count = 0;
                 memset(hud.pinned, -1, sizeof(hud.pinned));
-                chord_first = -1;
+                chord_val = 0;
             }
             if (IsKeyPressed(KEY_RIGHT_BRACKET) && !is_replay) {
                 for (int j = 1; j <= vehicle_count; j++) {
@@ -986,53 +997,36 @@ int main(int argc, char *argv[]) {
                 }
                 hud.pinned_count = 0;
                 memset(hud.pinned, -1, sizeof(hud.pinned));
-                chord_first = -1;
+                chord_val = 0;
             }
-            // Number keys 0-9: single digit or two-digit chord for drones 10-16
-            // Chord: press first digit, then second within 300ms (e.g. 1+0 = drone 10)
+            // Number keys and the number pad type a drone number, one digit after another
             {
                 int digit = -1;
                 for (int k = KEY_ZERO; k <= KEY_NINE; k++) {
                     if (IsKeyPressed(k)) { digit = k - KEY_ZERO; break; }
+                }
+                for (int k = KEY_KP_0; k <= KEY_KP_9 && digit < 0; k++) {
+                    if (IsKeyPressed(k)) { digit = k - KEY_KP_0; break; }
                 }
 
                 bool shift_held = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
                 bool ctrl_held = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
                 bool alt_held = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT);
 
-                // Check chord timeout
-                if (chord_first >= 0 && GetTime() - chord_time > CHORD_TIMEOUT_S) {
-                    // Timeout: apply first digit as single-digit selection
-                    int idx = chord_first - 1;  // digit 1 = drone index 0
-                    if (idx >= 0 && idx < vehicle_count)
-                        apply_vehicle_selection_hud(&hud, idx, chord_shift, &selected, vehicle_count);
-                    chord_first = -1;
+                // the gap ran out, so the digits typed so far are the number
+                if (chord_val > 0 && GetTime() - chord_time > CHORD_TIMEOUT_S) {
+                    if (chord_val - 1 < vehicle_count)
+                        apply_vehicle_selection_hud(&hud, chord_val - 1, chord_shift, &selected, vehicle_count);
+                    chord_val = 0;
                 }
 
                 if (digit >= 0 && !ctrl_held && !alt_held) {
-                    if (chord_first >= 0) {
-                        // Second digit of chord: combine into two-digit number
-                        int two_digit = chord_first * 10 + digit;
-                        int idx = two_digit - 1;  // drone 10 = index 9
-                        chord_first = -1;
-
-                        if (idx >= 0 && idx < vehicle_count)
-                            apply_vehicle_selection_hud(&hud, idx, chord_shift, &selected, vehicle_count);
-                    } else if (digit >= 1 && digit <= 9) {
-                        // First digit: start chord or apply immediately if vehicle_count <= 9
-                        if (vehicle_count > 9) {
-                            // Could be start of two-digit chord
-                            chord_first = digit;
-                            chord_time = GetTime();
-                            chord_shift = shift_held;
-                        } else {
-                            // No need for chords, apply single digit immediately
-                            int idx = digit - 1;
-                            if (idx < vehicle_count)
-                                apply_vehicle_selection_hud(&hud, idx, shift_held, &selected, vehicle_count);
-                        }
-                    }
-                    // Note: digit 0 alone is ignored (no drone 0); only valid as chord second digit
+                    if (chord_val == 0) chord_shift = shift_held;
+                    int r = chord_feed_digit(&chord_val, digit, vehicle_count);
+                    if (r >= 0)
+                        apply_vehicle_selection_hud(&hud, r, chord_shift, &selected, vehicle_count);
+                    else if (r == CHORD_PENDING)
+                        chord_time = GetTime();
                 }
             }
         }
@@ -1355,7 +1349,9 @@ int main(int argc, char *argv[]) {
 
             BeginMode3D(scene.camera);
                 scene_draw(&scene);
-                for (int i = 0; i < vehicle_count; i++) {
+                // the selected vehicle is drawn last, so it stays on top of a crowd
+                for (int n = 0; n < vehicle_count; n++) {
+                    int i = n < selected ? n : n + 1 < vehicle_count ? n + 1 : selected;
                     if (vehicles[i].active || vehicle_count == 1) {
                         vehicle_draw(&vehicles[i], scene.theme, i == selected,
                                      tm_3d, show_ground_track, scene.camera.position,
