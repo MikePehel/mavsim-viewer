@@ -1349,6 +1349,9 @@ int main(int argc, char *argv[]) {
 
             BeginMode3D(scene.camera);
                 scene_draw(&scene);
+                if (!getenv("HAWKEYE_NO_INSTANCING"))
+                    vehicle_draw_models_instanced(vehicles, vehicle_count, scene.instance_shader,
+                                                  scene.theme, classic_colors);
                 // the selected vehicle is drawn last, so it stays on top of a crowd
                 for (int n = 0; n < vehicle_count; n++) {
                     int i = n < selected ? n : n + 1 < vehicle_count ? n + 1 : selected;

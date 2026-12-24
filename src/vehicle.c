@@ -72,6 +72,158 @@ static Color trail_dir_color(const vehicle_t *v, int idx, float age, const theme
     return c;
 }
 
+/* ── Trail lines kept on the graphics card ──
+ * Each segment is six vertices that carry the sample position, the direction into it,
+ * its direction color and its number. The shader widens the line toward the camera and
+ * fades it by age, so a frame uploads only the samples that arrived since the last one. */
+typedef struct { Vector3 pos, dir; Color col; float side, seq; } trail_vert_t;
+#define TRAIL_SEG_BYTES (6 * (int)sizeof(trail_vert_t))
+#define TRAIL_GPU_CAP_MIN 1024   // segments in a new buffer, doubled as the trail grows
+
+static Shader trail_shader = {0};
+static int trail_loc[8];
+static bool trail_shader_tried = false;
+
+static bool trail_shader_ready(void)
+{
+    if (!trail_shader_tried) {
+        trail_shader_tried = true;
+        char vs_path[512], fs_path[512];
+        asset_path("shaders/trail.vs", vs_path, sizeof(vs_path));
+        asset_path("shaders/trail.fs", fs_path, sizeof(fs_path));
+        trail_shader = LoadShader(vs_path, fs_path);
+        trail_loc[0] = rlGetLocationAttrib(trail_shader.id, "vertexPosition");
+        trail_loc[1] = rlGetLocationAttrib(trail_shader.id, "trailDir");
+        trail_loc[2] = rlGetLocationAttrib(trail_shader.id, "trailColor");
+        trail_loc[3] = rlGetLocationAttrib(trail_shader.id, "trailSideSeq");
+        trail_loc[4] = GetShaderLocation(trail_shader, "mvp");
+        trail_loc[5] = GetShaderLocation(trail_shader, "camPos");
+        trail_loc[6] = GetShaderLocation(trail_shader, "flatColor");
+        trail_loc[7] = GetShaderLocation(trail_shader, "fade");
+        if (getenv("HAWKEYE_NO_TRAIL_BUFFER")) trail_loc[3] = -1;
+    }
+    return trail_loc[0] >= 0 && trail_loc[1] >= 0 && trail_loc[3] >= 0;
+}
+
+static void trail_gpu_free(vehicle_t *v)
+{
+    if (v->trail_vao) rlUnloadVertexArray(v->trail_vao);
+    if (v->trail_vbo) rlUnloadVertexBuffer(v->trail_vbo);
+    v->trail_vao = v->trail_vbo = 0;
+    v->trail_gpu_cap = v->trail_gpu_count = 0;
+}
+
+/* The six vertices of the segment that ends at sample idx, numbered seq. */
+static void trail_segment(vehicle_t *v, const theme_t *theme, int idx, float seq, trail_vert_t *out)
+{
+    int prev = (idx - 1 + v->trail_capacity) % v->trail_capacity;
+    Vector3 a = v->trail[prev], b = v->trail[idx];
+    Vector3 dir_a = v->trail_gpu_dir;
+    Vector3 seg = Vector3Subtract(b, a);
+    float len = Vector3Length(seg);
+    Vector3 dir_b = len > 0.001f ? Vector3Scale(seg, 1.0f / len) : dir_a;
+    if (Vector3Length(dir_a) < 0.5f) dir_a = dir_b;   // the first segment has no direction in
+    Color ca = trail_dir_color(v, prev, 1.0f, theme), cb = trail_dir_color(v, idx, 1.0f, theme);
+    trail_vert_t al = { a, dir_a, ca, 1.0f, seq - 1.0f }, ar = al, bl = { b, dir_b, cb, 1.0f, seq }, br = bl;
+    ar.side = br.side = -1.0f;
+    out[0] = al; out[1] = ar; out[2] = bl;
+    out[3] = ar; out[4] = br; out[5] = bl;
+    v->trail_gpu_dir = dir_b;
+}
+
+/* Bring the buffer up to date with the trail ring. */
+static void trail_gpu_sync(vehicle_t *v, const theme_t *theme)
+{
+    int cap = v->trail_capacity, start = (v->trail_count < cap) ? 0 : v->trail_head;
+    int added = (v->trail_head - v->trail_gpu_head + cap) % cap;
+    int want = v->trail_gpu_count + added < cap ? v->trail_gpu_count + added : cap;
+    bool rebuild = !v->trail_vbo || v->trail_gpu_theme != theme || v->trail_count != want
+                || v->trail_count > v->trail_gpu_cap
+                || (v->trail_gpu_count > 0 && !Vector3Equals(v->trail_gpu_last, v->trail[(v->trail_gpu_head - 1 + cap) % cap]));
+
+    if (rebuild) {
+        int need = v->trail_gpu_cap > TRAIL_GPU_CAP_MIN ? v->trail_gpu_cap : TRAIL_GPU_CAP_MIN;
+        while (need < v->trail_count) need *= 2;
+        if (need > cap) need = cap;
+        if (need != v->trail_gpu_cap || !v->trail_vbo) {
+            trail_gpu_free(v);
+            v->trail_vao = rlLoadVertexArray();
+            rlEnableVertexArray(v->trail_vao);
+            v->trail_vbo = rlLoadVertexBuffer(NULL, need * TRAIL_SEG_BYTES, true);
+            int stride = (int)sizeof(trail_vert_t);
+            rlSetVertexAttribute(trail_loc[0], 3, RL_FLOAT, false, stride, 0);
+            rlEnableVertexAttribute(trail_loc[0]);
+            rlSetVertexAttribute(trail_loc[1], 3, RL_FLOAT, false, stride, 12);
+            rlEnableVertexAttribute(trail_loc[1]);
+            if (trail_loc[2] >= 0) {
+                rlSetVertexAttribute(trail_loc[2], 4, RL_UNSIGNED_BYTE, true, stride, 24);
+                rlEnableVertexAttribute(trail_loc[2]);
+            }
+            rlSetVertexAttribute(trail_loc[3], 2, RL_FLOAT, false, stride, 28);
+            rlEnableVertexAttribute(trail_loc[3]);
+            rlDisableVertexBuffer();
+            rlDisableVertexArray();
+            v->trail_gpu_cap = need;
+        }
+        v->trail_gpu_dir = (Vector3){0};
+        trail_vert_t *all = (trail_vert_t *)malloc((size_t)(v->trail_count + 1) * TRAIL_SEG_BYTES);
+        for (int i = 1; i < v->trail_count; i++) {
+            int idx = (start + i) % cap;
+            trail_segment(v, theme, idx, (float)i, &all[idx * 6]);
+        }
+        // the ring is contiguous in the buffer except where it wraps
+        int first = (start + 1) % cap, n = v->trail_count - 1;
+        int run = (n > 0 && first + n > cap) ? cap - first : (n > 0 ? n : 0);
+        if (run > 0) rlUpdateVertexBuffer(v->trail_vbo, &all[first * 6], run * TRAIL_SEG_BYTES, first * TRAIL_SEG_BYTES);
+        if (n - run > 0) rlUpdateVertexBuffer(v->trail_vbo, all, (n - run) * TRAIL_SEG_BYTES, 0);
+        free(all);
+        v->trail_gpu_seq = (float)v->trail_count;
+        v->trail_gpu_theme = theme;
+    } else {
+        trail_vert_t seg[6];
+        for (int k = 0; k < added; k++) {
+            int idx = (v->trail_gpu_head + k) % cap;
+            v->trail_gpu_seq += 1.0f;
+            if (v->trail_gpu_count + k == 0) continue;   // the first sample ends no segment
+            trail_segment(v, theme, idx, v->trail_gpu_seq - 1.0f, seg);
+            rlUpdateVertexBuffer(v->trail_vbo, seg, TRAIL_SEG_BYTES, idx * TRAIL_SEG_BYTES);
+        }
+    }
+    v->trail_gpu_head = v->trail_head;
+    if (v->trail_count > 0) v->trail_gpu_last = v->trail[(v->trail_head - 1 + cap) % cap];
+    v->trail_gpu_count = v->trail_count;
+}
+
+static void draw_trail_buffered(vehicle_t *v, const theme_t *theme, Vector3 cam_pos, int trail_mode)
+{
+    trail_gpu_sync(v, theme);
+    int cap = v->trail_capacity, n = v->trail_count - 1;
+    if (n < 1) return;
+    int start = (v->trail_count < cap) ? 0 : v->trail_head;
+    int first = (start + 1) % cap;
+    int run = first + n > cap ? cap - first : n;
+
+    rlDrawRenderBatchActive();
+    rlDisableBackfaceCulling();
+    rlDisableDepthMask();
+    rlEnableShader(trail_shader.id);
+    rlSetUniformMatrix(trail_loc[4], MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection()));
+    float cam[3] = { cam_pos.x, cam_pos.y, cam_pos.z };
+    float flat[4] = { v->color.r / 255.0f, v->color.g / 255.0f, v->color.b / 255.0f, trail_mode == 1 ? 0.0f : 1.0f };
+    float newest = (trail_mode == 1 ? theme->trail_forward.a : 200) / 255.0f * v->ghost_alpha;
+    float fade[3] = { v->trail_gpu_seq - (float)v->trail_count, 1.0f / (float)v->trail_count, newest };
+    rlSetUniform(trail_loc[5], cam, RL_SHADER_UNIFORM_VEC3, 1);
+    rlSetUniform(trail_loc[6], flat, RL_SHADER_UNIFORM_VEC4, 1);
+    rlSetUniform(trail_loc[7], fade, RL_SHADER_UNIFORM_VEC3, 1);
+    rlEnableVertexArray(v->trail_vao);
+    rlDrawVertexArray(first * 6, run * 6);
+    if (n - run > 0) rlDrawVertexArray(0, (n - run) * 6);
+    rlDisableVertexArray();
+    rlDisableShader();
+    rlEnableBackfaceCulling();
+    rlEnableDepthMask();
+}
+
 /* Trail lines (modes 1 and 3), drawn as camera-facing strips — GL lines
  * cap at 1 px. */
 static void draw_trail_thick_line(const vehicle_t *v, const theme_t *theme,
@@ -916,12 +1068,7 @@ float vehicle_chase_fit_distance(const vehicle_t *v, float px_per_m, float pitch
     return depth / (1.0f + aim_up * sp);
 }
 
-void vehicle_draw(vehicle_t *v, const theme_t *theme, bool selected,
-                  int trail_mode, bool show_ground_track, Vector3 cam_pos,
-                  bool classic_colors) {
-    // Per-mode arm recoloring: front/back arms match trail forward/backward colors
-    // Compute role colors
-    Color role_colors[MAT_ROLE_COUNT] = {0};
+static void model_role_colors(const theme_t *theme, bool classic_colors, Color *role_colors) {
     if (classic_colors) {
         role_colors[MAT_ROLE_FORE] = theme->arm_classic_front;
         role_colors[MAT_ROLE_AFT]  = theme->arm_classic_back;
@@ -937,14 +1084,88 @@ void vehicle_draw(vehicle_t *v, const theme_t *theme, bool selected,
     role_colors[MAT_ROLE_BODY_MID] = (Color){ 22, 22, 74, 255 };
     role_colors[MAT_ROLE_PROP]     = (Color){ 80, 117, 162, 255 };
     role_colors[MAT_ROLE_MOTOR]    = (Color){ 14, 20, 30, 255 };
-    Matrix base_rot = vehicle_base_rot(v);
-    Matrix rot = QuaternionToMatrix(v->rotation);
+}
+
+static Matrix model_matrix(const vehicle_t *v, Matrix *rot_only) {
     Matrix scale = MatrixScale(v->model_scale, v->model_scale, v->model_scale);
     Matrix trans = MatrixTranslate(v->position.x, v->position.y, v->position.z);
+    *rot_only = MatrixMultiply(vehicle_base_rot(v), QuaternionToMatrix(v->rotation));
+    return MatrixMultiply(MatrixMultiply(scale, *rot_only), trans);
+}
 
-    // Transform = Scale * BaseRot * AttitudeRot * Translation
-    Matrix rot_only = MatrixMultiply(base_rot, rot);
-    v->model.transform = MatrixMultiply(MatrixMultiply(scale, rot_only), trans);
+// ghosts get a 50% tint of their assigned color, a crowd gets 60%
+static Color model_tint_of(const vehicle_t *v) {
+    Color c = WHITE;
+    if (v->ghost_alpha < 1.0f || v->tint_by_id) {
+        float t = v->tint_by_id ? 0.6f : 0.5f;
+        c.r = (unsigned char)(255 * (1.0f - t) + v->color.r * t);
+        c.g = (unsigned char)(255 * (1.0f - t) + v->color.g * t);
+        c.b = (unsigned char)(255 * (1.0f - t) + v->color.b * t);
+    }
+    return c;
+}
+
+#define INSTANCE_MAX 256   // instances per model type in one call
+
+void vehicle_draw_models_instanced(vehicle_t *vehicles, int count, Shader shader,
+                                   const theme_t *theme, bool classic_colors) {
+    static Matrix xf[INSTANCE_MAX];
+    static Color tint[INSTANCE_MAX];
+    static unsigned int tint_vbo = 0;
+    int loc_tint = rlGetLocationAttrib(shader.id, "instanceTint");
+    if (loc_tint < 0 || rlGetLocationAttrib(shader.id, "instanceTransform") < 0) return;
+    Color role_colors[MAT_ROLE_COUNT] = {0};
+    model_role_colors(theme, classic_colors, role_colors);
+
+    for (int m = 0; m < vehicle_model_count; m++) {
+        vehicle_t *first = NULL;
+        int n = 0;
+        for (int i = 0; i < count && n < INSTANCE_MAX; i++) {
+            vehicle_t *v = &vehicles[i];
+            if (!v->active || v->model_idx != m || v->ghost_alpha < 1.0f) continue;
+            if (!first) first = v;
+            Matrix rot_only;
+            xf[n] = model_matrix(v, &rot_only);
+            tint[n++] = model_tint_of(v);
+            v->model_batched = true;
+        }
+        if (n < 2) { if (first) first->model_batched = false; continue; }
+
+        if (!tint_vbo) tint_vbo = rlLoadVertexBuffer(tint, sizeof(tint), true);
+        else rlUpdateVertexBuffer(tint_vbo, tint, n * (int)sizeof(Color), 0);
+
+        // every vehicle of a type carries the same meshes, so the first one's stand for all
+        for (int mi = 0; mi < first->model.meshCount; mi++) {
+            Mesh mesh = first->model.meshes[mi];
+            Material mat = first->model.materials[first->model.meshMaterial[mi]];
+            mat.shader = shader;
+            Color orig = mat.maps[MATERIAL_MAP_DIFFUSE].color;
+            if (first->mesh_roles && mi < first->mesh_roles_count) {
+                mat_role_t role = first->mesh_roles[mi];
+                if (role > 0 && role < MAT_ROLE_COUNT) mat.maps[MATERIAL_MAP_DIFFUSE].color = role_colors[role];
+            }
+            rlEnableVertexArray(mesh.vaoId);
+            rlEnableVertexBuffer(tint_vbo);
+            rlSetVertexAttribute(loc_tint, 4, RL_UNSIGNED_BYTE, true, 0, 0);
+            rlSetVertexAttributeDivisor(loc_tint, 1);
+            rlEnableVertexAttribute(loc_tint);
+            rlDisableVertexBuffer();
+            rlDisableVertexArray();
+            DrawMeshInstanced(mesh, mat, xf, n);
+            mat.maps[MATERIAL_MAP_DIFFUSE].color = orig;
+        }
+    }
+}
+
+void vehicle_draw(vehicle_t *v, const theme_t *theme, bool selected,
+                  int trail_mode, bool show_ground_track, Vector3 cam_pos,
+                  bool classic_colors) {
+    // Per-mode arm recoloring: front/back arms match trail forward/backward colors
+    // Compute role colors
+    Color role_colors[MAT_ROLE_COUNT] = {0};
+    model_role_colors(theme, classic_colors, role_colors);
+    Matrix rot_only;
+    v->model.transform = model_matrix(v, &rot_only);
 
     // Set normal matrix (rotation only, no scale/translation) before drawing
     if (v->loc_matNormal >= 0) {
@@ -957,16 +1178,11 @@ void vehicle_draw(vehicle_t *v, const theme_t *theme, bool selected,
     }
 
     if (v->ghost_alpha < 1.0f) rlDisableDepthMask();
-    // Ghost drones get a 50% tint of their assigned color, a crowd gets 60%
-    Color model_tint = WHITE;
-    if (v->ghost_alpha < 1.0f || v->tint_by_id) {
-        float t = v->tint_by_id ? 0.6f : 0.5f;
-        model_tint.r = (unsigned char)(255 * (1.0f - t) + v->color.r * t);
-        model_tint.g = (unsigned char)(255 * (1.0f - t) + v->color.g * t);
-        model_tint.b = (unsigned char)(255 * (1.0f - t) + v->color.b * t);
-    }
+    Color model_tint = model_tint_of(v);
     // Draw meshes individually with per-mesh role coloring
-    for (int mi = 0; mi < v->model.meshCount; mi++) {
+    bool batched = v->model_batched;
+    v->model_batched = false;
+    for (int mi = 0; !batched && mi < v->model.meshCount; mi++) {
         int mat_idx = v->model.meshMaterial[mi];
         Material mat = v->model.materials[mat_idx];
 
@@ -1005,10 +1221,12 @@ void vehicle_draw(vehicle_t *v, const theme_t *theme, bool selected,
 
       if (trail_mode == 1) {
         // ── Normal directional trail (constant-width line) ──
-        draw_trail_thick_line(v, theme, cam_pos, 1);
+        if (trail_shader_ready()) draw_trail_buffered(v, theme, cam_pos, 1);
+        else draw_trail_thick_line(v, theme, cam_pos, 1);
       } else if (trail_mode == 3) {
         // ── Drone-color trail: solid vehicle color with age fade ──
-        draw_trail_thick_line(v, theme, cam_pos, 3);
+        if (trail_shader_ready()) draw_trail_buffered(v, theme, cam_pos, 3);
+        else draw_trail_thick_line(v, theme, cam_pos, 3);
       } else {
         // ── Speed ribbon trail (mode 2) ──
         // LOD decimates points but keeps the survivors connected.
@@ -1874,6 +2092,7 @@ void vehicle_cleanup(vehicle_t *v) {
     for (int i = 0; i < v->model.materialCount; i++)
         v->model.materials[i].shader.id = rlGetShaderIdDefault();
     UnloadModel(v->model);
+    trail_gpu_free(v);
     free(v->trail);
     free(v->trail_roll);
     free(v->trail_fwd);

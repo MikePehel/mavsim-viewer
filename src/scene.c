@@ -345,6 +345,17 @@ void scene_init(scene_t *s) {
     float ambient = 0.35f;
     SetShaderValue(s->lighting_shader, s->loc_ambient, &ambient, SHADER_UNIFORM_FLOAT);
 
+    asset_path("shaders/lighting_inst.vs", vs_path, sizeof(vs_path));
+    asset_path("shaders/lighting_inst.fs", fs_path, sizeof(fs_path));
+    s->instance_shader = LoadShader(vs_path, fs_path);
+#if RAYLIB_VERSION_MAJOR < 6
+    s->instance_shader.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocationAttrib(s->instance_shader, "instanceTransform");
+#else
+    s->instance_shader.locs[SHADER_LOC_VERTEX_INSTANCETRANSFORM] = GetShaderLocationAttrib(s->instance_shader, "instanceTransform");
+#endif
+    SetShaderValue(s->instance_shader, GetShaderLocation(s->instance_shader, "lightDir"), &sun, SHADER_UNIFORM_VEC3);
+    SetShaderValue(s->instance_shader, GetShaderLocation(s->instance_shader, "ambient"), &ambient, SHADER_UNIFORM_FLOAT);
+
     // Default ghostAlpha to 1.0 — vehicle draw overrides per-vehicle
     int loc_ghost = GetShaderLocation(s->lighting_shader, "ghostAlpha");
     float ghost_default = 1.0f;
@@ -962,4 +973,5 @@ void scene_cleanup(scene_t *s) {
     UnloadModel(s->grid_plane);
     UnloadShader(s->grid_shader);
     UnloadShader(s->lighting_shader);
+    UnloadShader(s->instance_shader);
 }

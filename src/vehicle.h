@@ -122,11 +122,21 @@ typedef struct {
     int trail_head;
     int trail_capacity;
     float trail_timer;
+    // the trail as it sits on the graphics card, one quad per segment
+    unsigned int trail_vao, trail_vbo;
+    int trail_gpu_cap;           // segments the buffer holds
+    int trail_gpu_head;          // trail_head at the last sync
+    int trail_gpu_count;         // trail_count at the last sync
+    float trail_gpu_seq;         // samples numbered so far
+    Vector3 trail_gpu_last;      // position of the newest synced sample
+    Vector3 trail_gpu_dir;       // direction into the newest synced sample
+    const void *trail_gpu_theme; // theme the stored colors came from
     float current_time;          // set externally: current replay position (seconds)
     Vector3 trail_last_dir;  // direction of last recorded segment (for adaptive sampling)
     Shader lighting_shader;  // shared lighting shader (id=0 if none)
     int loc_matNormal;       // shader uniform for normal matrix
     float ghost_alpha;       // 1.0 = fully opaque, 0.35 = ghost
+    bool  model_batched;     // the model is already drawn this frame by the instanced pass
     bool  tint_by_id;        // the model is tinted toward color at full opacity
     int   loc_ghost_alpha;   // shader uniform location for ghostAlpha
 } vehicle_t;
@@ -155,6 +165,10 @@ void vehicle_update(vehicle_t *v, const hil_state_t *state, const home_position_
 
 // trail_mode: 0=off, 1=normal trail, 2=speed ribbon
 // classic_colors: false = modern (yellow/purple), true = classic (red/blue)
+// Draw the models of opaque vehicles, one instanced call per mesh of each model type.
+void vehicle_draw_models_instanced(vehicle_t *vehicles, int count, Shader shader,
+                                   const theme_t *theme, bool classic_colors);
+
 void vehicle_draw(vehicle_t *v, const theme_t *theme, bool selected,
                   int trail_mode, bool show_ground_track, Vector3 cam_pos,
                   bool classic_colors);
