@@ -1255,7 +1255,7 @@ int main(int argc, char *argv[]) {
         // Update debug panel
         debug_panel_update(&dbg_panel, GetFrameTime());
 
-        // with a correlation mode on, the views center on and fit the selected and pinned drones
+        // the views center on and fit the selected and pinned drones
         Vector3 sel_pos = vehicles[selected].position;
         {
             // the group is each member's position plus its own model size
@@ -1263,14 +1263,12 @@ int main(int argc, char *argv[]) {
             int mn = 0;
             member[mn++] = &vehicles[selected];
             Vector3 lo = sel_pos, hi = sel_pos;
-            if (corr_mode > 0) {
-                for (int p = 0; p < hud.pinned_count && mn <= HUD_MAX_PINNED; p++) {
-                    int i = hud.pinned[p];
-                    if (i < 0 || i >= vehicle_count || i == selected || !vehicles[i].active) continue;
-                    member[mn++] = &vehicles[i];
-                    lo = Vector3Min(lo, vehicles[i].position);
-                    hi = Vector3Max(hi, vehicles[i].position);
-                }
+            for (int p = 0; p < hud.pinned_count && mn <= HUD_MAX_PINNED; p++) {
+                int i = hud.pinned[p];
+                if (i < 0 || i >= vehicle_count || i == selected || !vehicles[i].active) continue;
+                member[mn++] = &vehicles[i];
+                lo = Vector3Min(lo, vehicles[i].position);
+                hi = Vector3Max(hi, vehicles[i].position);
             }
             Vector3 center = Vector3Scale(Vector3Add(lo, hi), 0.5f);
             Vector3 want_off = Vector3Subtract(center, sel_pos);
