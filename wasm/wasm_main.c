@@ -269,6 +269,7 @@ static struct hawkeye_state {
     bool          show_corr_labels;
     bool          show_axes;
     bool          show_marker_labels;
+    bool          markers_hidden;   // Ctrl+B, markers stay on the timeline and in [ ] cycling
 
     // Multi-drone state
     bool          ghost_mode;
@@ -800,8 +801,13 @@ static void frame(void *arg) {
             g.corr_mode = 0;
             hud_toast(&g.hud, "Correlation Off", 2.0f);
         }
+        // Ctrl+T: hide the trail lines, the mode stays and still colors the curtain
+        if (IsKeyPressed(KEY_T) && (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL))) {
+            g.hud.trails_hidden = !g.hud.trails_hidden;
+            hud_toast(&g.hud, g.hud.trails_hidden ? "Trails Hidden" : "Trails Shown", 2.0f);
+        }
         // Shift+T correlation cycle (off, line, curtain, formation)
-        if (IsKeyPressed(KEY_T) &&
+        else if (IsKeyPressed(KEY_T) &&
             (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
             && g.log_loaded && g.vehicle_count > 1) {
             g.corr_mode = (g.corr_mode + 1) % 4;
@@ -1067,7 +1073,10 @@ static void frame(void *arg) {
         }
 
         // B drop / Shift+B delete (main.c:1110)
-        if (IsKeyPressed(KEY_B) && g.vehicles[g.selected].active && !g.marker_input.active) {
+        if (IsKeyPressed(KEY_B) && ctrl) {
+            g.markers_hidden = !g.markers_hidden;
+            hud_toast(&g.hud, g.markers_hidden ? "Markers Hidden" : "Markers Shown", 2.0f);
+        } else if (IsKeyPressed(KEY_B) && g.vehicles[g.selected].active && !g.marker_input.active) {
             if (shift) {
                 marker_delete(&g.markers[g.selected]);
             } else if (g.markers[g.selected].count < REPLAY_MAX_MARKERS) {
@@ -1129,7 +1138,7 @@ static void frame(void *arg) {
     // Debug panel update (main.c:1174)
     debug_panel_update(&g.dbg_panel, frame_dt);
 
-    // with a correlation mode on, the views center on and fit the g.selected and pinned drones
+    // the views center on and fit the selected and pinned drones
     Vector3 sel_pos = g.vehicles[g.selected].position;
     {
         // the group is each member's position plus its own model size
@@ -1137,14 +1146,12 @@ static void frame(void *arg) {
         int mn = 0;
         member[mn++] = &g.vehicles[g.selected];
         Vector3 lo = sel_pos, hi = sel_pos;
-        if (g.corr_mode > 0) {
-            for (int p = 0; p < g.hud.pinned_count && mn <= HUD_MAX_PINNED; p++) {
-                int i = g.hud.pinned[p];
-                if (i < 0 || i >= g.vehicle_count || i == g.selected || !g.vehicles[i].active) continue;
-                member[mn++] = &g.vehicles[i];
-                lo = Vector3Min(lo, g.vehicles[i].position);
-                hi = Vector3Max(hi, g.vehicles[i].position);
-            }
+        for (int p = 0; p < g.hud.pinned_count && mn <= HUD_MAX_PINNED; p++) {
+            int i = g.hud.pinned[p];
+            if (i < 0 || i >= g.vehicle_count || i == g.selected || !g.vehicles[i].active) continue;
+            member[mn++] = &g.vehicles[i];
+            lo = Vector3Min(lo, g.vehicles[i].position);
+            hi = Vector3Max(hi, g.vehicles[i].position);
         }
         Vector3 center = Vector3Scale(Vector3Add(lo, hi), 0.5f);
         Vector3 want_off = Vector3Subtract(center, sel_pos);
@@ -1210,7 +1217,8 @@ static void frame(void *arg) {
         scene_draw_sky(&g.scene);
 
         bool fs_ortho = (g.scene.ortho_mode != ORTHO_NONE);
-        int  tm_3d    = fs_ortho ? 0 : g.trail_mode;
+        int  trail_lines = g.hud.trails_hidden ? 0 : g.trail_mode;
+        int  tm_3d    = fs_ortho ? 0 : trail_lines;
         vehicle_set_curtain_mode(g.trail_mode, g.corr_mode == 2 && g.hud.pinned_count > 0);
 
         BeginMode3D(g.scene.camera);
@@ -1225,7 +1233,7 @@ static void frame(void *arg) {
             }
 
             // 3D markers for all drones (main.c:1213)
-            for (int i = 0; i < g.vehicle_count; i++) {
+            for (int i = 0; i < g.vehicle_count && !g.markers_hidden; i++) {
                 if (g.log_loaded && g.markers[i].count > 0) {
                     int cur = (i == g.selected && !g.sys_markers[i].selected)
                               ? g.markers[i].current : -1;
@@ -1314,7 +1322,7 @@ static void frame(void *arg) {
         }
 
         // 2D marker labels (main.c:1304)
-        if (g.log_loaded && g.show_marker_labels) {
+        if (g.log_loaded && g.show_marker_labels && !g.markers_hidden) {
             for (int i = 0; i < g.vehicle_count; i++) {
                 if (g.markers[i].count > 0) {
                     int cur = (i == g.selected && !g.sys_markers[i].selected)
@@ -1347,7 +1355,7 @@ static void frame(void *arg) {
 
         // Fullscreen ortho 2D overlays (main.c:1336)
         ortho_draw_fullscreen_2d(&g.scene, g.vehicles, g.vehicle_count,
-                                  g.selected, g.trail_mode,
+                                  g.selected, trail_lines,
                                   g.corr_mode, g.hud.pinned, g.hud.pinned_count,
                                   sw, sh, g.hud.font_label, g.show_corr_labels);
 
@@ -1430,7 +1438,7 @@ static void frame(void *arg) {
             int bar_h = g.show_hud ? hud_bar_height(&g.hud, sh) : 0;
             ortho_panel_draw(&g.ortho, sh, bar_h, /*top_inset=*/0,
                              g.scene.theme, g.hud.font_label,
-                             g.vehicles, g.vehicle_count, g.selected, g.trail_mode,
+                             g.vehicles, g.vehicle_count, g.selected, trail_lines,
                              g.corr_mode, g.hud.pinned, g.hud.pinned_count,
                              g.show_axes);
         }
@@ -1561,6 +1569,7 @@ int hawkeye_init(const char *canvas_id, int width, int height) {
     g.show_corr_labels = true;
     g.show_axes      = false;
     g.show_marker_labels = true;
+    g.markers_hidden = false;
     g.last_selected_for_insuf = -1;
 
     g.markers[0].current = -1;
