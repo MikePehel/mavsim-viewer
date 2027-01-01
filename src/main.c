@@ -492,6 +492,7 @@ int main(int argc, char *argv[]) {
     // Marker label input state
     bool show_marker_labels = true;
     bool trails_hidden = false;      // Ctrl+T
+    bool markers_hidden = false;     // Ctrl+B, markers stay on the timeline and in [ ] cycling
     help_search_t help_search = {0};
     marker_input_t marker_input = {0};
     marker_input.target = -1;
@@ -1195,7 +1196,10 @@ int main(int argc, char *argv[]) {
             }
 
             // Frame markers: B = drop marker, B->L = drop + label, Shift+B = delete current
-            if (IsKeyPressed(KEY_B) && vehicles[selected].active && !marker_input.active) {
+            if (IsKeyPressed(KEY_B) && ctrl) {
+                markers_hidden = !markers_hidden;
+                hud_toast(&hud, markers_hidden ? "Markers Hidden" : "Markers Shown", 2.0f);
+            } else if (IsKeyPressed(KEY_B) && vehicles[selected].active && !marker_input.active) {
                 if (shift) {
                     marker_delete(&markers[selected]);
                 } else if (markers[selected].count < REPLAY_MAX_MARKERS) {
@@ -1355,7 +1359,7 @@ int main(int argc, char *argv[]) {
                     }
                 }
                 // Draw frame marker spheres and system marker cubes for all drones
-                for (int i = 0; i < vehicle_count; i++) {
+                for (int i = 0; i < vehicle_count && !markers_hidden; i++) {
                     if (is_replay && markers[i].count > 0) {
                         int cur = (i == selected && !sys_markers[i].selected)
                                   ? markers[i].current : -1;
@@ -1449,7 +1453,7 @@ int main(int argc, char *argv[]) {
             }
 
             // Marker labels (2D billboarded text, after EndMode3D)
-            if (is_replay && show_marker_labels) {
+            if (is_replay && show_marker_labels && !markers_hidden) {
                 for (int i = 0; i < vehicle_count; i++) {
                     if (markers[i].count > 0) {
                         int cur = (i == selected && !sys_markers[i].selected)

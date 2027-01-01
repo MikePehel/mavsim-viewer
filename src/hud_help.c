@@ -112,6 +112,8 @@ static const shortcut_entry_t col3[] = {
     {"B then L",     "Drop and label (Enter / Esc)", HELP_REPLAY, .also = "bookmark name text note annotate marker"},
     {"Sh+B",         "Delete current marker", HELP_REPLAY, SH, "B",
      "Removes the marker the replay is on.", .also = "remove erase clear bookmark"},
+    {"Ctrl+B",       "Hide or show markers", HELP_REPLAY, CT, "B",
+     "Hides the markers in the 3D view.\nThey stay on the timeline, and *[* and *]*\nstill jump between them.", .also = "bookmark invisible off remove clutter"},
     {"L",            "Marker labels", HELP_REPLAY, 0, "L",
      "Shows or hides the labels on markers.", .also = "names text tags hide show bookmark"},
     {"[ / ]",        "Prev / next marker", HELP_REPLAY, 0, "[]",
