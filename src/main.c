@@ -491,6 +491,7 @@ int main(int argc, char *argv[]) {
 
     // Marker label input state
     bool show_marker_labels = true;
+    bool trails_hidden = false;      // Ctrl+T
     help_search_t help_search = {0};
     marker_input_t marker_input = {0};
     marker_input.target = -1;
@@ -899,8 +900,13 @@ int main(int argc, char *argv[]) {
             corr_mode = 0;
             hud_toast(&hud, "Correlation Off", 2.0f);
         }
+        // Ctrl+T: hide the trail lines, the mode stays and still colors the curtain
+        if (IsKeyPressed(KEY_T) && (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL))) {
+            trails_hidden = !trails_hidden;
+            hud_toast(&hud, trails_hidden ? "Trails Hidden" : "Trails Shown", 2.0f);
+        }
         // Shift+T: cycle correlation overlay (off → line → curtain → formation → off)
-        if (IsKeyPressed(KEY_T) && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
+        else if (IsKeyPressed(KEY_T) && (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))
             && vehicle_count > 1) {
             corr_mode = (corr_mode + 1) % 4;
             // formation needs three drones
@@ -1334,7 +1340,8 @@ int main(int argc, char *argv[]) {
 
             // Fullscreen ortho: suppress 3D trails, conditionally suppress 3D correlation line
             bool fs_ortho = (scene.ortho_mode != ORTHO_NONE);
-            int tm_3d = fs_ortho ? 0 : trail_mode;
+            int trail_lines = trails_hidden ? 0 : trail_mode;
+            int tm_3d = fs_ortho ? 0 : trail_lines;
             vehicle_set_curtain_mode(trail_mode, corr_mode == 2 && hud.pinned_count > 0);
 
             BeginMode3D(scene.camera);
@@ -1475,7 +1482,7 @@ int main(int argc, char *argv[]) {
 
             // Fullscreen ortho 2D overlays (trails + correlation line)
             ortho_draw_fullscreen_2d(&scene, vehicles, vehicle_count,
-                                      selected, trail_mode,
+                                      selected, trail_lines,
                                       corr_mode, hud.pinned, hud.pinned_count,
                                       GetScreenWidth(), GetScreenHeight(),
                                       hud.font_label, show_corr_labels);
@@ -1526,6 +1533,7 @@ int main(int argc, char *argv[]) {
                              ghost_mode, has_tier3, has_awaiting_gps);
                 } else if (hud.mode == HUD_TACTICAL) {
                     hud.in_ortho = scene.ortho_mode != ORTHO_NONE;
+                    hud.trails_hidden = trails_hidden;
                     tactical_hud_draw(&hud, vehicles, sources, vehicle_count,
                                       selected, GetScreenWidth(), GetScreenHeight(),
                                       scene.theme, ghost_mode,
@@ -1562,7 +1570,7 @@ int main(int argc, char *argv[]) {
                 int bar_h = show_hud ? hud_bar_height(&hud, GetScreenHeight()) : 0;
                 ortho_panel_draw(&ortho, GetScreenHeight(), bar_h, /*top_inset=*/0,
                                  scene.theme, hud.font_label,
-                                 vehicles, vehicle_count, selected, trail_mode,
+                                 vehicles, vehicle_count, selected, trail_lines,
                                  corr_mode, hud.pinned, hud.pinned_count,
                                  show_axes);
             }

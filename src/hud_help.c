@@ -33,6 +33,8 @@ static const shortcut_entry_t col1[] = {
     {NULL,           "TRAILS"},
     {"T",            "Trails off / direction / speed / ID", 0, 0, "T",
      "*Direction* colors the trail by heading and\nclimb or descent.\n*Speed* colors it by ground speed.\n*ID* gives each vehicle its own color, with\ntwo or more vehicles.", .also = "path track line tail history color colour heading velocity"},
+    {"Ctrl+T",       "Hide or show trails", 0, CT, "T",
+     "Hides the trail lines and keeps the trail mode.\nThe correlation curtain keeps its coloring,\nand *T* still changes it.", .also = "path track line off invisible curtain color"},
     {"Sh+T",         "Correlation line / curtain / formation", HELP_MULTI, SH, "T",
      "Compares the selected vehicle with the\npinned ones.\n*Line* joins them where they are now.\n*Curtain* fills the space between their trails.\n*Formation* joins three or more into a shape.", .also = "compare distance separation between link ribbon wall shape pinned"},
     {NULL,           "VEHICLES", HELP_MULTI},

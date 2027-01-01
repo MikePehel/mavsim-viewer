@@ -73,6 +73,7 @@ typedef struct {
 
     // STATUSTEXT notification toggle
     bool show_notifications;
+    bool trails_hidden;           // Ctrl+T, the radar draws no trails
 
     // Annunciator animation state
     hud_annunciators_t annunciators;

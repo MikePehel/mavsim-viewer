@@ -810,9 +810,10 @@ void tactical_hud_draw(const hud_t *h, const vehicle_t *vehicles,
                          screen_w, screen_h, theme);
     tac_draw_alt_stack(h, vehicles, vehicle_count, selected,
                        screen_w, screen_h, theme);
+    int trail_lines = h->trails_hidden ? 0 : trail_mode;
     if (!h->radar_hidden)
         tac_draw_radar(h, vehicles, vehicle_count, selected,
-                       screen_w, screen_h, theme, ortho, trail_mode, corr_mode);
+                       screen_w, screen_h, theme, ortho, trail_lines, corr_mode);
     tac_draw_gimbal_rings(h, vehicles, vehicle_count, screen_w, screen_h, theme, trail_mode);
 
     // Ortho insets (O toggle): side view top-left, front view top-right
@@ -824,12 +825,12 @@ void tactical_hud_draw(const hud_t *h, const vehicle_t *vehicles,
         // Front view — top-left corner
         ortho_panel_draw_single(ortho, 1, margin, top_y, inset_size, 0.5f,
                                 theme, h->font_label,
-                                vehicles, vehicle_count, selected, trail_mode,
+                                vehicles, vehicle_count, selected, trail_lines,
                                 corr_mode, h->pinned, h->pinned_count);
         // Side (right) view — top-right corner
         ortho_panel_draw_single(ortho, 2, screen_w - margin - inset_size, top_y, inset_size, 0.5f,
                                 theme, h->font_label,
-                                vehicles, vehicle_count, selected, trail_mode,
+                                vehicles, vehicle_count, selected, trail_lines,
                                 corr_mode, h->pinned, h->pinned_count);
     }
 
